@@ -327,6 +327,18 @@
     .badge-promocional { background: rgba(0, 230, 38, 0.2); color: var(--green-neon); border: 1px solid var(--green-neon); }
     .badge-gracias { background: rgba(0, 110, 255, 0.2); color: #bed2f0; border: 1px solid #4a80e0; }
 
+    .device-summary {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      color: #8fa5c7;
+      font-size: 0.8rem;
+    }
+    .device-summary strong { color: var(--green-neon); }
+    .device-id { color: #d8e4ff; font-family: monospace; font-size: 0.78rem; }
+
     /* NOTIFICACIÓN TOAST */
     .toast {
       position: fixed;
@@ -422,25 +434,25 @@
       <div class="slider-group">
         <div class="slider-header">
           <span>Gracias por Participar</span>
-          <span style="color: var(--green-neon);" id="lbl-prob-gracias">75%</span>
+          <span style="color: var(--green-neon);" id="lbl-prob-gracias">20%</span>
         </div>
-        <input type="range" id="range-gracias" min="10" max="95" value="20" oninput="ajustarProbabilidad('gracias')">
+        <input type="range" id="range-gracias" min="1" max="95" value="20" oninput="ajustarProbabilidad('gracias')">
       </div>
 
       <div class="slider-group">
         <div class="slider-header">
           <span>Promocional</span>
-          <span style="color: var(--cyan);" id="lbl-prob-promocional">18%</span>
+          <span style="color: var(--cyan);" id="lbl-prob-promocional">60%</span>
         </div>
-        <input type="range" id="range-promocional" min="1" max="50" value="40" oninput="ajustarProbabilidad('promocional')">
+        <input type="range" id="range-promocional" min="1" max="95" value="60" oninput="ajustarProbabilidad('promocional')">
       </div>
 
       <div class="slider-group">
         <div class="slider-header">
           <span>Premio Mayor</span>
-          <span style="color: var(--gold);" id="lbl-prob-premio">7%</span>
+          <span style="color: var(--gold);" id="lbl-prob-premio">20%</span>
         </div>
-        <input type="range" id="range-premio" min="1" max="40" value="40" oninput="ajustarProbabilidad('premio')">
+        <input type="range" id="range-premio" min="1" max="95" value="20" oninput="ajustarProbabilidad('premio')">
       </div>
 
       <div class="toggle-group">
@@ -458,6 +470,37 @@
         </button>
         <span id="config-status-msg" style="font-size: 0.85rem; color: var(--green-neon); font-weight: 700;"></span>
       </div>
+    </div>
+
+    <!-- DISPOSITIVOS DEL CICLO ACTUAL -->
+    <div class="panel-card">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span>📱</span> Dispositivos del Ciclo Actual
+        </div>
+        <span style="font-size: 0.8rem; color: #8fa5c7;" id="lbl-device-count">0 dispositivos</span>
+      </div>
+      <div class="device-summary">
+        <span>Solo incluye dispositivos desde el último reset.</span>
+        <span>Versión del ciclo: <strong id="lbl-reset-version">Sin sincronizar</strong></span>
+      </div>
+      <table class="history-table">
+        <thead>
+          <tr>
+            <th>Dispositivo</th>
+            <th>Resultado</th>
+            <th>Folio</th>
+            <th>Hora</th>
+          </tr>
+        </thead>
+        <tbody id="devices-tbody">
+          <tr>
+            <td colspan="4" style="text-align: center; color: #7a8fae; padding: 20px;">
+              No hay dispositivos registrados en este ciclo.
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <!-- HISTORIAL DE ESCANEOS -->
@@ -494,6 +537,8 @@
     const CLOUD_SYNC_URL = 'https://ntfy.sh/coosajo_dado_live_sync_2026';
 
     let dispositivosAdmin = new Set(JSON.parse(localStorage.getItem('admin_dispositivos') || '[]'));
+    let detallesDispositivos = JSON.parse(localStorage.getItem('admin_dispositivos_detalle') || '{}');
+    let resetVersionAdmin = localStorage.getItem('admin_reset_version') || '';
 
     let stats = {
       personas_unicas: dispositivosAdmin.size,
@@ -505,8 +550,8 @@
 
     let prob = {
       gracias: 20,
-      promocional: 40,
-      premio: 40
+      promocional: 60,
+      premio: 20
     };
 
     let historial = JSON.parse(localStorage.getItem('admin_historial') || '[]');
@@ -540,16 +585,28 @@
       else if (data.resultado === 'PROMOCIONAL') stats.promocional++;
       else stats.gracias++;
 
+      const timestamp = data.timestamp || new Date().toLocaleTimeString();
+      if (data.device_id) {
+        detallesDispositivos[data.device_id] = {
+          device_id: data.device_id,
+          resultado: data.resultado,
+          folio: data.folio,
+          timestamp: timestamp
+        };
+      }
+
       historial.unshift({
         folio: data.folio,
         resultado: data.resultado,
         es_nuevo: esNuevo,
-        timestamp: data.timestamp || new Date().toLocaleTimeString()
+        device_id: data.device_id || 'sin-id',
+        timestamp: timestamp
       });
 
       if (historial.length > 50) historial.pop();
 
       localStorage.setItem('admin_dispositivos', JSON.stringify([...dispositivosAdmin]));
+      localStorage.setItem('admin_dispositivos_detalle', JSON.stringify(detallesDispositivos));
       localStorage.setItem('stat_total_lanzamientos', stats.total_lanzamientos);
       localStorage.setItem('stat_premio', stats.premio);
       localStorage.setItem('stat_promocional', stats.promocional);
@@ -686,8 +743,14 @@
             stats.premio = cfg.estadisticas.premio || 0;
             stats.promocional = cfg.estadisticas.promocional || 0;
             stats.gracias = cfg.estadisticas.gracias || 0;
-            renderizarEstadisticas();
           }
+          dispositivosAdmin = new Set((cfg.dispositivos || []).map(item => item.device_id));
+          detallesDispositivos = Object.fromEntries((cfg.dispositivos || []).map(item => [item.device_id, item]));
+          resetVersionAdmin = String(cfg.reset_version || '');
+          localStorage.setItem('admin_dispositivos', JSON.stringify([...dispositivosAdmin]));
+          localStorage.setItem('admin_dispositivos_detalle', JSON.stringify(detallesDispositivos));
+          localStorage.setItem('admin_reset_version', resetVersionAdmin);
+          renderizarEstadisticas();
         }).catch(() => {});
     }
 
@@ -703,6 +766,8 @@
       if (elPremio) elPremio.textContent = stats.premio || 0;
       if (elPromocional) elPromocional.textContent = stats.promocional || 0;
       if (elGracias) elGracias.textContent = stats.gracias || 0;
+
+      renderizarDispositivos();
 
       const tbody = document.getElementById('history-tbody');
       const countEl = document.getElementById('lbl-historial-count');
@@ -735,15 +800,53 @@
       }).join('');
     }
 
+    function renderizarDispositivos() {
+      const tbody = document.getElementById('devices-tbody');
+      const count = document.getElementById('lbl-device-count');
+      const version = document.getElementById('lbl-reset-version');
+      const dispositivos = Object.values(detallesDispositivos);
+
+      if (count) count.textContent = `${dispositivos.length} dispositivo${dispositivos.length === 1 ? '' : 's'}`;
+      if (version) version.textContent = resetVersionAdmin ? `#${resetVersionAdmin.slice(-8)}` : 'Sin sincronizar';
+      if (!tbody) return;
+
+      if (!dispositivos.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="4" style="text-align: center; color: #7a8fae; padding: 20px;">
+              Ciclo limpio. No hay dispositivos registrados desde el último reset.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = dispositivos.map(item => {
+        let badgeClass = 'badge-gracias';
+        if (item.resultado === 'PREMIO') badgeClass = 'badge-premio';
+        else if (item.resultado === 'PROMOCIONAL') badgeClass = 'badge-promocional';
+        return `
+          <tr>
+            <td class="device-id" title="${item.device_id}">${item.device_id.slice(-18)}</td>
+            <td><span class="badge-result ${badgeClass}">${item.resultado}</span></td>
+            <td><strong>#${item.folio || '0000'}</strong></td>
+            <td style="color: #8fa5c7;">${item.timestamp || '--:--'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
     function ejecutarResetLocal() {
       ultimoResetAdmin = Date.now();
       localStorage.setItem('admin_ultimo_reset', ultimoResetAdmin.toString());
       dispositivosAdmin.clear();
+      detallesDispositivos = {};
       tiradasProcesadasAdmin.clear();
       stats = { personas_unicas: 0, total_lanzamientos: 0, premio: 0, promocional: 0, gracias: 0 };
       historial = [];
 
       localStorage.setItem('admin_dispositivos', '[]');
+      localStorage.setItem('admin_dispositivos_detalle', '{}');
       localStorage.setItem('stat_total_lanzamientos', '0');
       localStorage.setItem('stat_premio', '0');
       localStorage.setItem('stat_promocional', '0');
@@ -770,6 +873,10 @@
           resetVersion = String(data.reset_version || resetVersion);
         } catch (e) {}
       }
+
+      resetVersionAdmin = resetVersion;
+      localStorage.setItem('admin_reset_version', resetVersionAdmin);
+      renderizarDispositivos();
 
       const payload = {
         tipo: 'RESET_ESTADISTICAS',
@@ -805,12 +912,11 @@
 
       if (tipo === 'gracias') {
         const restante = 100 - g;
-        pr = Math.max(1, Math.round(restante * 0.28));
+        pr = Math.max(1, Math.round(restante * 0.25));
         p = restante - pr;
       } else if (tipo === 'premio') {
-        pr = Math.min(pr, 40);
         const restante = 100 - pr;
-        p = Math.min(p, restante - 10);
+        p = Math.min(p, restante - 1);
         g = restante - p;
       } else if (tipo === 'promocional') {
         const restante = 100 - p;
@@ -882,8 +988,11 @@
       if (savedProb) {
         try {
           const parsed = JSON.parse(savedProb);
-          if (parsed.gracias !== undefined && parsed.promocional !== undefined && parsed.premio !== undefined) {
+          const esConfiguracionAnterior = parsed.gracias === 20 && parsed.promocional === 40 && parsed.premio === 40;
+          if (parsed.gracias !== undefined && parsed.promocional !== undefined && parsed.premio !== undefined && !esConfiguracionAnterior) {
             prob = parsed;
+          } else if (esConfiguracionAnterior) {
+            localStorage.setItem('admin_probabilidades', JSON.stringify(prob));
           }
         } catch (e) {}
       }

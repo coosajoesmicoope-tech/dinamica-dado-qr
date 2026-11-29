@@ -27,8 +27,8 @@ estado = {
     "reset_version": str(time.time_ns()),
     "probabilidades": {
         "gracias": 20,
-        "promocional": 40,
-        "premio": 40
+        "promocional": 60,
+        "premio": 20
     },
     "estadisticas": {
         "personas_unicas": 0,
@@ -110,10 +110,22 @@ def get_config():
         return jsonify({"status": "ok", "probabilidades": estado["probabilidades"]})
 
     ip = obtener_ip_local()
+    dispositivos = {}
+    for evento in reversed(estado["historial"]):
+        device_id = evento.get("device_id")
+        if device_id:
+            dispositivos[device_id] = {
+                "device_id": device_id,
+                "resultado": evento.get("resultado"),
+                "folio": evento.get("folio"),
+                "timestamp": evento.get("timestamp")
+            }
+
     return jsonify({
         "reset_version": estado["reset_version"],
         "probabilidades": estado["probabilidades"],
         "estadisticas": estado["estadisticas"],
+        "dispositivos": list(dispositivos.values()),
         "ip_local": ip,
         "url_juego": f"http://{ip}:5050/jugar",
         "url_monitor": f"http://{ip}:5050/",
