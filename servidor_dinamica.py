@@ -25,9 +25,9 @@ dispositivos_unicos = set()
 
 estado = {
     "probabilidades": {
-        "gracias": 75,
-        "promocional": 18,
-        "premio": 7
+        "gracias": 20,
+        "promocional": 40,
+        "premio": 40
     },
     "estadisticas": {
         "personas_unicas": 0,

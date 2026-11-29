@@ -424,7 +424,7 @@
           <span>Gracias por Participar</span>
           <span style="color: var(--green-neon);" id="lbl-prob-gracias">75%</span>
         </div>
-        <input type="range" id="range-gracias" min="10" max="95" value="75" oninput="ajustarProbabilidad('gracias')">
+        <input type="range" id="range-gracias" min="10" max="95" value="20" oninput="ajustarProbabilidad('gracias')">
       </div>
 
       <div class="slider-group">
@@ -432,7 +432,7 @@
           <span>Promocional</span>
           <span style="color: var(--cyan);" id="lbl-prob-promocional">18%</span>
         </div>
-        <input type="range" id="range-promocional" min="1" max="50" value="18" oninput="ajustarProbabilidad('promocional')">
+        <input type="range" id="range-promocional" min="1" max="50" value="40" oninput="ajustarProbabilidad('promocional')">
       </div>
 
       <div class="slider-group">
@@ -440,7 +440,7 @@
           <span>Premio Mayor</span>
           <span style="color: var(--gold);" id="lbl-prob-premio">7%</span>
         </div>
-        <input type="range" id="range-premio" min="1" max="40" value="7" oninput="ajustarProbabilidad('premio')">
+        <input type="range" id="range-premio" min="1" max="40" value="40" oninput="ajustarProbabilidad('premio')">
       </div>
 
       <div class="toggle-group">
@@ -504,9 +504,9 @@
     };
 
     let prob = {
-      gracias: 75,
-      promocional: 18,
-      premio: 7
+      gracias: 20,
+      promocional: 40,
+      premio: 40
     };
 
     let historial = JSON.parse(localStorage.getItem('admin_historial') || '[]');
