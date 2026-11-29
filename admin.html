@@ -749,32 +749,42 @@
       localStorage.setItem('stat_promocional', '0');
       localStorage.setItem('stat_gracias', '0');
       localStorage.setItem('admin_historial', '[]');
-      localStorage.removeItem('resultado_previo');
+      localStorage.removeItem('coosajo_resultado_previo');
 
       renderizarEstadisticas();
     }
 
     // --- RESETEAR CONTEO A CERO ---
-    function confirmarReset() {
-      if (confirm('⚠️ ¿Estás seguro de que deseas reiniciar todos los contadores a CERO?\n\nEsta acción borrará el conteo en este panel y en la pantalla de TV.')) {
-        ejecutarResetLocal();
-
-        // 1. Notificar canal local
-        canal.postMessage({ tipo: 'RESET_ESTADISTICAS' });
-
-        // 2. Notificar en la nube a la pantalla TV (vía internet / LTE)
-        fetch(CLOUD_SYNC_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tipo: 'RESET_ESTADISTICAS' })
-        }).catch(() => {});
-
-        if (window.location.protocol.startsWith('http') && !window.location.host.includes('github.io')) {
-          fetch('/api/reset', { method: 'POST' }).catch(() => {});
-        }
-
-        mostrarToast('✅ ¡Conteo reseteado exitosamente a 0!');
+    async function confirmarReset() {
+      if (!confirm('⚠️ ¿Estás seguro de que deseas reiniciar todos los contadores a CERO?\n\nEsta acción borrará el conteo y habilitará nuevamente a todos los dispositivos.')) {
+        return;
       }
+
+      ejecutarResetLocal();
+      let resetVersion = String(Date.now());
+
+      if (window.location.protocol.startsWith('http') && !window.location.host.includes('github.io')) {
+        try {
+          const response = await fetch('/api/reset', { method: 'POST' });
+          const data = await response.json();
+          resetVersion = String(data.reset_version || resetVersion);
+        } catch (e) {}
+      }
+
+      const payload = {
+        tipo: 'RESET_ESTADISTICAS',
+        reset_version: resetVersion,
+        timestamp: Date.now()
+      };
+      canal.postMessage(payload);
+
+      fetch(CLOUD_SYNC_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).catch(() => {});
+
+      mostrarToast('✅ Conteo y dispositivos reiniciados. ¡Todos pueden volver a jugar!');
     }
 
     function mostrarToast(msg) {

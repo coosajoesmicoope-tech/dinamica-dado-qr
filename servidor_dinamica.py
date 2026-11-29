@@ -24,6 +24,7 @@ app = Flask(__name__, static_folder=BASE_DIR)
 dispositivos_unicos = set()
 
 estado = {
+    "reset_version": str(time.time_ns()),
     "probabilidades": {
         "gracias": 20,
         "promocional": 40,
@@ -110,6 +111,7 @@ def get_config():
 
     ip = obtener_ip_local()
     return jsonify({
+        "reset_version": estado["reset_version"],
         "probabilidades": estado["probabilidades"],
         "estadisticas": estado["estadisticas"],
         "ip_local": ip,
@@ -132,13 +134,19 @@ def reset_estadisticas():
     }
     estado["ultimo_evento"] = None
     estado["historial"] = []
+    estado["reset_version"] = str(time.time_ns())
 
     evento = {
         "tipo": "RESET_ESTADISTICAS",
+        "reset_version": estado["reset_version"],
         "timestamp": time.strftime("%H:%M:%S")
     }
     notificar_visores(evento)
-    return jsonify({"status": "ok", "message": "Conteo reseteado a cero"})
+    return jsonify({
+        "status": "ok",
+        "message": "Conteo reseteado a cero",
+        "reset_version": estado["reset_version"]
+    })
 
 
 @app.route("/api/tirada", methods=["POST"])
