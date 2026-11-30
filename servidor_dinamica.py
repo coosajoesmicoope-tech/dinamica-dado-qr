@@ -25,6 +25,7 @@ dispositivos_unicos = set()
 
 estado = {
     "reset_version": str(time.time_ns()),
+    "dispositivos": {},
     "probabilidades": {
         "gracias": 20,
         "promocional": 60,
@@ -42,6 +43,33 @@ estado = {
 }
 
 suscriptores_visor = []
+ESTADO_ARCHIVO = os.path.join(BASE_DIR, "estado_dinamica.json")
+
+
+def cargar_estado():
+    if not os.path.exists(ESTADO_ARCHIVO):
+        return
+    try:
+        with open(ESTADO_ARCHIVO, "r", encoding="utf-8") as archivo:
+            guardado = json.load(archivo)
+        for clave in ("reset_version", "probabilidades", "estadisticas", "ultimo_evento", "historial", "dispositivos"):
+            if clave in guardado:
+                estado[clave] = guardado[clave]
+        dispositivos_unicos.clear()
+        dispositivos_unicos.update(estado["dispositivos"].keys())
+    except Exception:
+        pass
+
+
+def guardar_estado():
+    try:
+        with open(ESTADO_ARCHIVO, "w", encoding="utf-8") as archivo:
+            json.dump(estado, archivo, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+cargar_estado()
 
 
 def obtener_ip_local():
@@ -107,19 +135,11 @@ def get_config():
         data = request.json or {}
         if "probabilidades" in data:
             estado["probabilidades"].update(data["probabilidades"])
+            guardar_estado()
         return jsonify({"status": "ok", "probabilidades": estado["probabilidades"]})
 
     ip = obtener_ip_local()
-    dispositivos = {}
-    for evento in reversed(estado["historial"]):
-        device_id = evento.get("device_id")
-        if device_id:
-            dispositivos[device_id] = {
-                "device_id": device_id,
-                "resultado": evento.get("resultado"),
-                "folio": evento.get("folio"),
-                "timestamp": evento.get("timestamp")
-            }
+    dispositivos = estado.get("dispositivos", {})
 
     return jsonify({
         "reset_version": estado["reset_version"],
@@ -146,7 +166,9 @@ def reset_estadisticas():
     }
     estado["ultimo_evento"] = None
     estado["historial"] = []
+    estado["dispositivos"] = {}
     estado["reset_version"] = str(time.time_ns())
+    guardar_estado()
 
     evento = {
         "tipo": "RESET_ESTADISTICAS",
@@ -173,6 +195,12 @@ def registrar_tirada():
     # Registro de dispositivo único (una persona = un conteo en personas)
     es_persona_nueva = device_id not in dispositivos_unicos
     dispositivos_unicos.add(device_id)
+    estado["dispositivos"][device_id] = {
+        "device_id": device_id,
+        "resultado": resultado,
+        "folio": folio,
+        "timestamp": timestamp
+    }
 
     estado["estadisticas"]["personas_unicas"] = len(dispositivos_unicos)
     estado["estadisticas"]["total_lanzamientos"] += 1
@@ -200,6 +228,7 @@ def registrar_tirada():
     if len(estado["historial"]) > 50:
         estado["historial"].pop()
 
+    guardar_estado()
     notificar_visores(evento)
     return jsonify({"status": "ok", "evento": evento})
 
