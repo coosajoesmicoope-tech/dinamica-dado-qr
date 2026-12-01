@@ -23,13 +23,17 @@ app = Flask(__name__, static_folder=BASE_DIR)
 
 dispositivos_unicos = set()
 
+SCHEMA_VERSION = "v3_min_gracias_2026"
+
 estado = {
+    "schema_version": SCHEMA_VERSION,
     "reset_version": str(time.time_ns()),
+    "anti_trampa": True,
     "dispositivos": {},
     "probabilidades": {
-        "gracias": 20,
-        "promocional": 60,
-        "premio": 20
+        "gracias": 1,
+        "promocional": 74,
+        "premio": 25
     },
     "estadisticas": {
         "personas_unicas": 0,
@@ -52,9 +56,15 @@ def cargar_estado():
     try:
         with open(ESTADO_ARCHIVO, "r", encoding="utf-8") as archivo:
             guardado = json.load(archivo)
-        for clave in ("reset_version", "probabilidades", "estadisticas", "ultimo_evento", "historial", "dispositivos"):
+        for clave in ("reset_version", "anti_trampa", "estadisticas", "ultimo_evento", "historial", "dispositivos"):
             if clave in guardado:
                 estado[clave] = guardado[clave]
+        # Solo conservar probabilidades previas si pertenecen al esquema actual
+        if guardado.get("schema_version") == SCHEMA_VERSION and "probabilidades" in guardado:
+            estado["probabilidades"] = guardado["probabilidades"]
+        else:
+            estado["schema_version"] = SCHEMA_VERSION
+            guardar_estado()
         dispositivos_unicos.clear()
         dispositivos_unicos.update(estado["dispositivos"].keys())
     except Exception:
@@ -133,16 +143,32 @@ def static_files(filename):
 def get_config():
     if request.method == "POST":
         data = request.json or {}
-        if "probabilidades" in data:
-            estado["probabilidades"].update(data["probabilidades"])
+        hubo_cambio = False
+        if "probabilidades" in data and isinstance(data["probabilidades"], dict):
+            estado["probabilidades"].update({
+                k: int(v) for k, v in data["probabilidades"].items()
+                if k in ("gracias", "promocional", "premio")
+            })
+            estado["schema_version"] = SCHEMA_VERSION
+            hubo_cambio = True
+        if "anti_trampa" in data:
+            estado["anti_trampa"] = bool(data["anti_trampa"])
+            hubo_cambio = True
+        if hubo_cambio:
             guardar_estado()
-        return jsonify({"status": "ok", "probabilidades": estado["probabilidades"]})
+        return jsonify({
+            "status": "ok",
+            "probabilidades": estado["probabilidades"],
+            "anti_trampa": estado["anti_trampa"]
+        })
 
     ip = obtener_ip_local()
     dispositivos = estado.get("dispositivos", {})
 
     return jsonify({
+        "schema_version": estado["schema_version"],
         "reset_version": estado["reset_version"],
+        "anti_trampa": estado.get("anti_trampa", True),
         "probabilidades": estado["probabilidades"],
         "estadisticas": estado["estadisticas"],
         "dispositivos": list(dispositivos.values()),
