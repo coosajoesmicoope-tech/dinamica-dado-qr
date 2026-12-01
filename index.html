@@ -661,7 +661,11 @@
     // --- ESTADO Y DEDUPLICACIÓN DE EVENTOS ---
     const tiradasProcesadas = new Set();
     const canalLocal = new BroadcastChannel('dinamica_sorteo_channel');
-    
+    const CLOUD_STREAM_URL = 'https://ntfy.sh/coosajo_dado_live_sync_2026/sse';
+    const CLOUD_CONFIG_URL = 'https://ntfy.sh/coosajo_dado_config_2026';
+    let tvResetVersion = localStorage.getItem('tv_reset_version') || '';
+    let ultimoPongNube = 0;
+
     let tvStats = {
       personas_unicas: parseInt(localStorage.getItem('tv_personas_unicas') || '0'),
       premio: parseInt(localStorage.getItem('tv_premio') || '0'),
@@ -675,20 +679,27 @@
     document.getElementById('tv-stat-promocional').textContent = tvStats.promocional;
 
     // --- RESPUESTA Y LATIDO (HEARTBEAT) HACIA EL ADMIN ---
-    function enviarSenalVisor(tipoEvento = 'VISOR_HEARTBEAT') {
+    function enviarSenalVisor(tipoEvento = 'VISOR_HEARTBEAT', permitirNube = false) {
       const payload = {
         tipo: tipoEvento,
         personas_unicas: dispositivosLocales.size,
         premio: tvStats.premio,
         promocional: tvStats.promocional,
+        reset_version: tvResetVersion,
         timestamp: Date.now()
       };
-      
-      // 1. Canal local
+
+      // 1. Canal local (siempre instantáneo y sin consumir cuota)
       canalLocal.postMessage(payload);
 
-      // 2. Solo enviar por la nube para respuestas explícitas (PONG o confirmación de reset)
-      if (tipoEvento === 'VISOR_PONG' || tipoEvento === 'RESET_CONFIRMADO') {
+      // 2. Solo enviar por la nube cuando el ping/reset vino de la nube (con protección anti-spam)
+      if (permitirNube && (tipoEvento === 'VISOR_PONG' || tipoEvento === 'RESET_CONFIRMADO')) {
+        const ahora = Date.now();
+        if (tipoEvento === 'VISOR_PONG' && (ahora - ultimoPongNube < 25000)) {
+          return;
+        }
+        if (tipoEvento === 'VISOR_PONG') ultimoPongNube = ahora;
+
         fetch(CLOUD_STREAM_URL.replace('/sse', ''), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -697,7 +708,7 @@
       }
     }
 
-    function procesarMensajeVisor(data) {
+    function procesarMensajeVisor(data, origen = 'local') {
       if (!data || !data.tipo) return;
 
       if (data.tipo === 'INICIANDO_SORTEO') {
@@ -705,21 +716,25 @@
       } else if (data.tipo === 'NUEVA_TIRADA') {
         revelarResultadoVisor(data);
       } else if (data.tipo === 'ADMIN_PING') {
-        enviarSenalVisor('VISOR_PONG');
+        enviarSenalVisor('VISOR_PONG', origen === 'nube');
       } else if (data.tipo === 'RESET_ESTADISTICAS') {
-        ejecutarResetVisor();
-        enviarSenalVisor('RESET_CONFIRMADO');
+        const nuevaVersion = String(data.reset_version || data.timestamp || Date.now());
+        if (nuevaVersion && nuevaVersion === tvResetVersion) {
+          return;
+        }
+        ejecutarResetVisor(nuevaVersion);
+        enviarSenalVisor('RESET_CONFIRMADO', origen === 'nube');
       }
     }
 
     // --- RECEPTOR LOCAL (BROADCAST CHANNEL) ---
     canalLocal.onmessage = (event) => {
-      procesarMensajeVisor(event.data);
+      procesarMensajeVisor(event.data, 'local');
     };
 
     // --- CONEXIÓN EN TIEMPO REAL NUBE (CELULAR LTE -> PANTALLA TV) ---
-    const CLOUD_STREAM_URL = 'https://ntfy.sh/coosajo_dado_live_sync_2026/sse';
     let cloudSourceVisor = null;
+    let cloudConfigVisor = null;
 
     function conectarSincronizacionNube() {
       if (cloudSourceVisor) {
@@ -732,29 +747,79 @@
           const raw = JSON.parse(e.data);
           if (raw.event === 'message' && raw.message) {
             const data = JSON.parse(raw.message);
-            procesarMensajeVisor(data);
+            procesarMensajeVisor(data, 'nube');
           }
         } catch (err) {}
       };
 
       cloudSourceVisor.onerror = () => {
-        setTimeout(conectarSincronizacionNube, 3000);
+        setTimeout(conectarSincronizacionNube, 4000);
       };
     }
-    conectarSincronizacionNube();
 
-    // Emitir latido local cada 3 segundos
+    function conectarControlNubeVisor() {
+      if (cloudConfigVisor) {
+        try { cloudConfigVisor.close(); } catch (e) {}
+      }
+      cloudConfigVisor = new EventSource(CLOUD_CONFIG_URL + '/sse');
+      cloudConfigVisor.onmessage = (e) => {
+        try {
+          const raw = JSON.parse(e.data);
+          if (raw.event === 'message' && raw.message) {
+            const data = JSON.parse(raw.message);
+            if (data.tipo === 'RESET_ESTADISTICAS') {
+              procesarMensajeVisor(data, 'nube');
+            }
+          }
+        } catch (err) {}
+      };
+      cloudConfigVisor.onerror = () => {
+        setTimeout(conectarControlNubeVisor, 5000);
+      };
+    }
+
+    // Verificar al abrir pantalla si hubo un reset reciente en la nube
+    fetch(CLOUD_CONFIG_URL + '/json?poll=1&since=all')
+      .then(r => r.text())
+      .then(texto => {
+        const lineas = texto.trim().split('\n').filter(Boolean);
+        let ultimoReset = null;
+        for (const linea of lineas) {
+          try {
+            const raw = JSON.parse(linea);
+            if (raw.event === 'message' && raw.message) {
+              const msg = JSON.parse(raw.message);
+              if (msg.tipo === 'RESET_ESTADISTICAS' && (msg.reset_version || msg.timestamp)) {
+                ultimoReset = String(msg.reset_version || msg.timestamp);
+              }
+            }
+          } catch (err) {}
+        }
+        if (ultimoReset && ultimoReset !== tvResetVersion) {
+          ejecutarResetVisor(ultimoReset);
+        }
+      }).catch(() => {});
+
+    conectarSincronizacionNube();
+    conectarControlNubeVisor();
+
+    // Emitir latido local cada 3 segundos (solo BroadcastChannel, 0 tráfico a la nube)
     setInterval(() => {
       canalLocal.postMessage({
         tipo: 'VISOR_HEARTBEAT',
         personas_unicas: dispositivosLocales.size,
         premio: tvStats.premio,
         promocional: tvStats.promocional,
+        reset_version: tvResetVersion,
         timestamp: Date.now()
       });
     }, 3000);
 
-    function ejecutarResetVisor() {
+    function ejecutarResetVisor(resetVersion = null) {
+      if (resetVersion) {
+        tvResetVersion = String(resetVersion);
+        localStorage.setItem('tv_reset_version', tvResetVersion);
+      }
       dispositivosLocales.clear();
       tiradasProcesadas.clear();
       tvStats = { personas_unicas: 0, premio: 0, promocional: 0 };
@@ -813,6 +878,8 @@
             ejecutarAnimacionVisor(data);
           } else if (data.tipo === 'NUEVA_TIRADA') {
             revelarResultadoVisor(data);
+          } else if (data.tipo === 'RESET_ESTADISTICAS') {
+            ejecutarResetVisor(data.reset_version || Date.now());
           } else if (data.tipo === 'CONECTADO') {
             if (data.estadisticas) actualizarEstadisticas(data.estadisticas);
           }

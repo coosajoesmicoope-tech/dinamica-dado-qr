@@ -136,6 +136,18 @@
       transform: scale(0.97);
     }
 
+    .btn-danger.confirming {
+      background: linear-gradient(135deg, #ff9900 0%, #e60020 100%);
+      border-color: #ffe066;
+      box-shadow: 0 0 24px rgba(255, 180, 0, 0.85);
+      animation: resetPulse 0.9s infinite ease-in-out;
+    }
+
+    @keyframes resetPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.03); }
+    }
+
     /* TARJETAS DE MÉTRICAS */
     .metrics-grid {
       display: grid;
@@ -391,7 +403,7 @@
       <a href="jugar.html" class="btn-nav" target="_blank">
         <span>🎲</span> Probar Juego del Dado
       </a>
-      <button class="btn-danger" onclick="confirmarReset()">
+      <button type="button" id="btn-reset-conteo" class="btn-danger" onclick="confirmarReset()">
         <span>🗑️</span> RESETEAR CONTEO A 0
       </button>
     </div>
@@ -630,28 +642,14 @@
         text.textContent = '🟢 Visor TV Conectado en Vivo';
       }
 
-      // Si el paquete recibido fue generado antes del último reseteo, IGNORAR números antiguos
-      if (info && info.timestamp && info.timestamp < ultimoResetAdmin) {
-        return;
-      }
-
-      if (info && info.personas_unicas !== undefined) {
-        let huboCambio = false;
-        if (info.personas_unicas > stats.personas_unicas) {
-          stats.personas_unicas = info.personas_unicas;
-          huboCambio = true;
-        }
-        if (info.premio > stats.premio) {
-          stats.premio = info.premio;
-          huboCambio = true;
-        }
-        if (info.promocional > stats.promocional) {
-          stats.promocional = info.promocional;
-          huboCambio = true;
-        }
-        if (huboCambio) {
-          renderizarEstadisticas();
-        }
+      // Nunca sobrescribir contadores del Admin con latidos viejos del Visor.
+      // Si un Visor local trae una versión de reset antigua, reenviarle el reset por canal local.
+      if (info && resetVersionAdmin && info.reset_version !== resetVersionAdmin && (info.personas_unicas > 0 || info.premio > 0 || info.promocional > 0)) {
+        canal.postMessage({
+          tipo: 'RESET_ESTADISTICAS',
+          reset_version: resetVersionAdmin,
+          timestamp: Date.now()
+        });
       }
 
       clearTimeout(timeoutVisor);
@@ -692,7 +690,10 @@
         marcarVisorConectado();
         mostrarToast('✅ ¡El Visor TV confirmó el reseteo a 0!');
       } else if (data.tipo === 'RESET_ESTADISTICAS') {
-        ejecutarResetLocal(data.reset_version || null);
+        const rv = data.reset_version ? String(data.reset_version) : null;
+        if (!rv || rv !== resetVersionAdmin) {
+          ejecutarResetLocal(rv);
+        }
       }
     }
 
@@ -810,10 +811,8 @@
             document.getElementById('check-anti-trampa').checked = ultimoAntiTrampa;
             localStorage.setItem('anti_trampa', ultimoAntiTrampa);
           }
-          if (ultimoReset && !resetVersionAdmin) {
-            resetVersionAdmin = ultimoReset;
-            localStorage.setItem('admin_reset_version', resetVersionAdmin);
-            renderizarDispositivos();
+          if (ultimoReset && ultimoReset !== resetVersionAdmin) {
+            ejecutarResetLocal(ultimoReset);
           }
         }).catch(() => {});
     }
@@ -926,10 +925,43 @@
       renderizarEstadisticas();
     }
 
-    // --- RESETEAR CONTEO A CERO ---
+    // --- RESETEAR CONTEO A CERO (Confirmación en 2 toques sin popups bloqueables) ---
+    let esperandoConfirmacionReset = false;
+    let timerConfirmacionReset = null;
+
+    function restaurarBotonReset() {
+      esperandoConfirmacionReset = false;
+      clearTimeout(timerConfirmacionReset);
+      const btn = document.getElementById('btn-reset-conteo');
+      if (btn) {
+        btn.classList.remove('confirming');
+        btn.disabled = false;
+        btn.innerHTML = '<span>🗑️</span> RESETEAR CONTEO A 0';
+      }
+    }
+
     async function confirmarReset() {
-      if (!confirm('⚠️ ¿Estás seguro de que deseas reiniciar todos los contadores a CERO?\n\nEsta acción borrará el conteo y habilitará nuevamente a todos los dispositivos.')) {
+      const btn = document.getElementById('btn-reset-conteo');
+
+      // Primer toque: pedir confirmación directo en el botón (funciona en móvil, TV y PC)
+      if (!esperandoConfirmacionReset) {
+        esperandoConfirmacionReset = true;
+        if (btn) {
+          btn.classList.add('confirming');
+          btn.innerHTML = '<span>⚠️</span> ¿CONFIRMAR RESET A 0? (TOCA DE NUEVO)';
+        }
+        clearTimeout(timerConfirmacionReset);
+        timerConfirmacionReset = setTimeout(restaurarBotonReset, 5000);
         return;
+      }
+
+      // Segundo toque: ejecutar reset inmediatamente
+      clearTimeout(timerConfirmacionReset);
+      esperandoConfirmacionReset = false;
+      if (btn) {
+        btn.classList.remove('confirming');
+        btn.disabled = true;
+        btn.innerHTML = '<span>⏳</span> RESETEANDO...';
       }
 
       let resetVersion = String(Date.now());
@@ -951,20 +983,32 @@
       };
       canal.postMessage(payload);
 
-      // Enviar tanto al canal en vivo (TV) como al canal de control (celulares que escaneen después)
-      fetch(CLOUD_SYNC_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      }).catch(() => {});
+      // Enviar a la nube (canal de control + canal en vivo) y verificar entrega
+      const envios = await Promise.allSettled([
+        fetch(CLOUD_CONFIG_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }),
+        fetch(CLOUD_SYNC_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        })
+      ]);
 
-      fetch(CLOUD_CONFIG_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      }).catch(() => {});
+      const algunoOk = envios.some(r => r.status === 'fulfilled' && r.value && r.value.ok);
+      const alguno429 = envios.some(r => r.status === 'fulfilled' && r.value && r.value.status === 429);
 
-      mostrarToast('✅ Conteo y dispositivos reiniciados. ¡Todos pueden volver a jugar!');
+      restaurarBotonReset();
+
+      if (algunoOk || !window.location.host.includes('github.io')) {
+        mostrarToast('✅ Conteo y dispositivos reiniciados a 0. ¡Todos pueden volver a jugar!');
+      } else if (alguno429) {
+        mostrarToast('⚠️ Reseteado localmente. Espera unos segundos y recarga el Visor TV (límite de red).');
+      } else {
+        mostrarToast('✅ Conteo local reiniciado a 0 (verifica tu conexión a internet para el TV).');
+      }
     }
 
     function mostrarToast(msg) {
